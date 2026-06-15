@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dashboard-preview",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["serve", "src/dashboard/public"],
+      "port": 5173,
+      "autoPort": true
+    }
+  ]
+}

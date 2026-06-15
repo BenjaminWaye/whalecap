@@ -1,0 +1,29 @@
+{
+  "name": "ai-governor",
+  "version": "0.1.0",
+  "description": "Local DeepSeek runtime for predictable monthly coding usage",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "build": "tsc && cp -r src/dashboard/public dist/dashboard/public",
+    "start": "node dist/index.js",
+    "setup": "tsx src/installer/index.ts"
+  },
+  "dependencies": {
+    "@clack/prompts": "^0.9.0",
+    "@fastify/cors": "^10.0.1",
+    "@fastify/static": "^8.0.3",
+    "better-sqlite3": "^11.0.0",
+    "chalk": "^5.4.1",
+    "fastify": "^5.2.1",
+    "nanoid": "^5.0.9",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.11",
+    "@types/node": "^22.0.0",
+    "@types/qrcode": "^1.5.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}
