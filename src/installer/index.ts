@@ -50,21 +50,24 @@ async function waitForDocker(timeoutMs = 120_000): Promise<boolean> {
 }
 
 async function installDockerViaBrew(): Promise<boolean> {
-  const brewSpinner = p.spinner();
-  brewSpinner.start('Installing Docker Desktop via Homebrew (~600MB — grab a coffee)');
+  console.log('');
+  console.log('  ' + chalk.bold('Installing Docker Desktop via Homebrew'));
+  console.log(chalk.dim('  Downloading ~600MB — this takes a few minutes.\n'));
+
   try {
-    execSync('brew install --cask docker', { stdio: 'pipe' });
-    brewSpinner.stop('Docker Desktop installed');
+    // stdio: 'inherit' streams brew's own output (download bar, cask steps) directly
+    execSync('brew install --cask docker', { stdio: 'inherit' });
   } catch {
-    brewSpinner.stop(chalk.red('Homebrew install failed'));
-    console.log(chalk.dim('\n  Try manually: brew install --cask docker\n'));
+    console.log('\n' + chalk.red('  Homebrew install failed.'));
+    console.log(chalk.dim('  Try manually: brew install --cask docker\n'));
     return false;
   }
 
-  exec('open -a Docker'); // launch the app
+  console.log('');
+  exec('open -a Docker'); // launch Docker Desktop
 
   const daemonSpinner = p.spinner();
-  daemonSpinner.start('Starting Docker — accept any prompts in the Docker app');
+  daemonSpinner.start('Starting Docker Desktop — accept any prompts that appear in the app');
   const ready = await waitForDocker();
   if (ready) {
     daemonSpinner.stop('Docker is running');
