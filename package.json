@@ -7,7 +7,8 @@
     "dev": "tsx src/index.ts",
     "build": "tsc && cp -r src/dashboard/public dist/dashboard/public",
     "start": "node dist/index.js",
-    "setup": "tsx src/installer/index.ts"
+    "setup": "tsx src/installer/index.ts",
+    "test": "node -r tsx/cjs --test src/__tests__/*.test.ts"
   },
   "dependencies": {
     "@clack/prompts": "^0.9.0",
