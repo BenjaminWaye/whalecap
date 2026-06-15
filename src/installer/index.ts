@@ -35,6 +35,46 @@ function dockerAvailable(): boolean {
   catch { return false; }
 }
 
+function brewAvailable(): boolean {
+  try { execSync('which brew', { stdio: 'pipe' }); return true; }
+  catch { return false; }
+}
+
+async function waitForDocker(timeoutMs = 120_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try { execSync('docker info', { stdio: 'pipe' }); return true; }
+    catch { await new Promise(r => setTimeout(r, 3_000)); }
+  }
+  return false;
+}
+
+async function installDockerViaBrew(): Promise<boolean> {
+  const brewSpinner = p.spinner();
+  brewSpinner.start('Installing Docker Desktop via Homebrew (~600MB — grab a coffee)');
+  try {
+    execSync('brew install --cask docker', { stdio: 'pipe' });
+    brewSpinner.stop('Docker Desktop installed');
+  } catch {
+    brewSpinner.stop(chalk.red('Homebrew install failed'));
+    console.log(chalk.dim('\n  Try manually: brew install --cask docker\n'));
+    return false;
+  }
+
+  exec('open -a Docker'); // launch the app
+
+  const daemonSpinner = p.spinner();
+  daemonSpinner.start('Starting Docker — accept any prompts in the Docker app');
+  const ready = await waitForDocker();
+  if (ready) {
+    daemonSpinner.stop('Docker is running');
+    return true;
+  }
+  daemonSpinner.stop(chalk.yellow('Docker is taking longer than expected'));
+  console.log(chalk.dim('\n  Open Docker Desktop, wait for the whale icon to stop animating, then re-run:\n  npm run setup\n'));
+  return false;
+}
+
 function writeChatCompose(apiKey: string): void {
   fs.mkdirSync(CHAT_DIR, { recursive: true });
 
@@ -147,28 +187,39 @@ async function run(): Promise<void> {
   const budgetUsd = parseFloat(budgetStr as string);
 
   // ── Question 3: Chat UI ────────────────────────────────────────────────────
-  const hasDocker = dockerAvailable();
-  const wantChat = await p.confirm({
-    message: hasDocker
-      ? 'Install chat UI? (opens in your browser + works on phone)'
-      : 'Install chat UI? (requires Docker Desktop — not detected)',
-    initialValue: hasDocker,
-  });
+  let hasDocker = dockerAvailable();
+  const isMac   = process.platform === 'darwin';
+  const hasBrew  = !hasDocker && isMac && brewAvailable();
+
+  const chatMessage = hasDocker
+    ? 'Install chat UI? (opens in your browser + works on phone)'
+    : hasBrew
+      ? 'Install chat UI? (Docker Desktop will be installed automatically via Homebrew)'
+      : 'Install chat UI? (requires Docker Desktop)';
+
+  const wantChat = await p.confirm({ message: chatMessage, initialValue: true });
   if (p.isCancel(wantChat)) { p.cancel('Cancelled'); process.exit(0); }
 
-  // Stop here if they want the chat UI but Docker isn't installed.
-  // There's no point continuing — the whole product promise is a chat in front of them.
   if (wantChat && !hasDocker) {
-    console.log('');
-    console.log(chalk.yellow('  Docker Desktop is required for the chat UI.'));
-    console.log('');
-    console.log('  1. Download Docker Desktop:');
-    console.log(chalk.cyan('     https://www.docker.com/products/docker-desktop/'));
-    console.log('');
-    console.log('  2. Install and open it, then re-run:');
-    console.log(chalk.bold('     npm run setup'));
-    console.log('');
-    process.exit(0);
+    if (hasBrew) {
+      const ok = await installDockerViaBrew();
+      if (!ok) process.exit(1);
+      hasDocker = true;
+    } else {
+      // No auto-install path available — stop and give clear instructions.
+      console.log('');
+      if (isMac) {
+        console.log(chalk.yellow('  Homebrew not found. Install Docker Desktop manually:'));
+        console.log(chalk.cyan('\n  https://www.docker.com/products/docker-desktop/\n'));
+        console.log('  Or install Homebrew first, then re-run setup:');
+        console.log(chalk.cyan('  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'));
+      } else {
+        console.log(chalk.yellow('  Install Docker Desktop, then re-run setup:'));
+        console.log(chalk.cyan('\n  https://www.docker.com/products/docker-desktop/'));
+      }
+      console.log(chalk.bold('\n  npm run setup\n'));
+      process.exit(0);
+    }
   }
 
   // ── Save config ────────────────────────────────────────────────────────────
@@ -189,14 +240,9 @@ async function run(): Promise<void> {
   saveSpinner.stop('Configuration saved');
 
   // ── Install chat UI ────────────────────────────────────────────────────────
+  // By the time we reach here, hasDocker is guaranteed true if wantChat is true.
   let chatInstalled = false;
-  if (wantChat) {
-    if (!hasDocker) {
-      console.log(chalk.yellow('\n  Docker not found. Install Docker Desktop and re-run setup.\n'));
-    } else {
-      chatInstalled = await installChat(localApiKey);
-    }
-  }
+  if (wantChat) chatInstalled = await installChat(localApiKey);
 
   // ── Start runtime ──────────────────────────────────────────────────────────
   const startSpinner = p.spinner();
