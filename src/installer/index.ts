@@ -156,6 +156,21 @@ async function run(): Promise<void> {
   });
   if (p.isCancel(wantChat)) { p.cancel('Cancelled'); process.exit(0); }
 
+  // Stop here if they want the chat UI but Docker isn't installed.
+  // There's no point continuing — the whole product promise is a chat in front of them.
+  if (wantChat && !hasDocker) {
+    console.log('');
+    console.log(chalk.yellow('  Docker Desktop is required for the chat UI.'));
+    console.log('');
+    console.log('  1. Download Docker Desktop:');
+    console.log(chalk.cyan('     https://www.docker.com/products/docker-desktop/'));
+    console.log('');
+    console.log('  2. Install and open it, then re-run:');
+    console.log(chalk.bold('     npm run setup'));
+    console.log('');
+    process.exit(0);
+  }
+
   // ── Save config ────────────────────────────────────────────────────────────
   const localApiKey  = `sk-ag-${nanoid(32)}`;
   const installEpoch = Date.now();
