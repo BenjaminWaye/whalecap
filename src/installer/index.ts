@@ -1,12 +1,17 @@
 import * as p from '@clack/prompts';
 import chalk from 'chalk';
-import crypto from 'crypto';
 import { nanoid } from 'nanoid';
-import os from 'os';
-import { networkInterfaces } from 'os';
+import { networkInterfaces, homedir } from 'os';
+import { exec, execSync } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+import QRCode from 'qrcode';
 import { getDb, setConfig, getConfig } from '../db/ledger';
-import { PROXY_PORT } from '../proxy/server';
-import { DASHBOARD_PORT } from '../dashboard/server';
+import { startProxyServer, PROXY_PORT } from '../proxy/server';
+import { startDashboardServer, DASHBOARD_PORT } from '../dashboard/server';
+
+const CHAT_PORT = 3000;
+const CHAT_DIR  = path.join(homedir(), '.ai-governor', 'chat');
 
 function getLocalIp(): string {
   const nets = networkInterfaces();
@@ -18,152 +23,203 @@ function getLocalIp(): string {
   return '127.0.0.1';
 }
 
+function openBrowser(url: string): void {
+  const cmd = process.platform === 'darwin' ? 'open'
+    : process.platform === 'win32' ? 'start ""'
+    : 'xdg-open';
+  exec(`${cmd} "${url}"`);
+}
+
+function dockerAvailable(): boolean {
+  try { execSync('docker info --format json', { stdio: 'pipe' }); return true; }
+  catch { return false; }
+}
+
+function writeChatCompose(apiKey: string): void {
+  fs.mkdirSync(CHAT_DIR, { recursive: true });
+
+  const compose = `services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: ai-governor-chat
+    restart: unless-stopped
+    ports:
+      - "${CHAT_PORT}:8080"
+    environment:
+      - OPENAI_API_BASE_URL=http://host.docker.internal:${PROXY_PORT}/v1
+      - OPENAI_API_KEY=${apiKey}
+      - WEBUI_SECRET_KEY=${nanoid(32)}
+      - WEBUI_NAME=AI Governor
+      - DEFAULT_MODELS=deepseek-chat
+      - ENABLE_OLLAMA_API=false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - open-webui-data:/app/backend/data
+volumes:
+  open-webui-data:
+`;
+  fs.writeFileSync(path.join(CHAT_DIR, 'docker-compose.yml'), compose);
+}
+
+async function waitForHttp(url: string, timeoutMs = 90_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
+      if (res.ok || res.status === 401 || res.status === 302) return true;
+    } catch { /* not up yet */ }
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  return false;
+}
+
+async function installChat(apiKey: string): Promise<boolean> {
+  const spinner = p.spinner();
+  spinner.start('Pulling Open WebUI image (this may take a minute)');
+  try {
+    writeChatCompose(apiKey);
+    execSync(`docker compose -f "${path.join(CHAT_DIR, 'docker-compose.yml')}" up -d`, { stdio: 'pipe' });
+    spinner.stop('Chat container started');
+  } catch (err) {
+    spinner.stop(chalk.red('Docker failed — skipping chat UI'));
+    console.log(chalk.dim('  ' + String(err).split('\n')[0]));
+    return false;
+  }
+
+  const pingSpinner = p.spinner();
+  pingSpinner.start('Waiting for chat UI to be ready');
+  const ready = await waitForHttp(`http://localhost:${CHAT_PORT}`);
+  if (ready) {
+    pingSpinner.stop(`Chat UI ready at http://localhost:${CHAT_PORT}`);
+    return true;
+  } else {
+    pingSpinner.stop(chalk.yellow('Chat UI taking longer than expected — check http://localhost:3000 in a moment'));
+    return true; // container started, just slow
+  }
+}
+
+async function showQR(url: string): Promise<void> {
+  try {
+    const qr = await QRCode.toString(url, { type: 'terminal', small: true });
+    console.log('\n' + chalk.bold('  Scan to open on your phone:'));
+    console.log(qr);
+    console.log(chalk.dim(`  ${url}\n`));
+  } catch { /* QR display is optional */ }
+}
+
 async function run(): Promise<void> {
   console.clear();
-  p.intro(chalk.bold('  AI Governor Setup'));
-  console.log(chalk.dim('  Local DeepSeek runtime for predictable monthly coding usage\n'));
+  p.intro(chalk.bold('  AI Governor'));
+  console.log(chalk.dim('  Buy DeepSeek credits once. Code safely all month.\n'));
 
   const existing = getConfig();
   if (existing) {
     const proceed = await p.confirm({
-      message: 'AI Governor is already configured. Reconfigure?',
+      message: 'AI Governor is already running. Reconfigure from scratch?',
       initialValue: false,
     });
     if (p.isCancel(proceed) || !proceed) {
-      p.outro('Setup cancelled. Run `npm run dev` to start.');
-      return;
+      p.outro(chalk.dim('No changes made.'));
+      process.exit(0);
     }
   }
 
-  // ── DeepSeek API key ───────────────────────────────────────────────────────
+  // ── Question 1: DeepSeek API key ───────────────────────────────────────────
   const apiKey = await p.text({
-    message: 'DeepSeek API key',
+    message: 'Your DeepSeek API key  (platform.deepseek.com → API Keys)',
     placeholder: 'sk-...',
-    validate: v => (!v || v.trim().length < 10) ? 'Please enter a valid API key' : undefined,
+    validate: v => (!v || v.trim().length < 10) ? 'Paste your full API key' : undefined,
   });
-  if (p.isCancel(apiKey)) { p.cancel('Setup cancelled'); process.exit(0); }
+  if (p.isCancel(apiKey)) { p.cancel('Cancelled'); process.exit(0); }
 
-  // ── Monthly budget ─────────────────────────────────────────────────────────
+  // ── Question 2: Monthly budget ─────────────────────────────────────────────
   const budgetStr = await p.text({
-    message: 'Monthly budget in USD (your DeepSeek credit amount)',
+    message: 'How much did you load on DeepSeek? (USD)  — AI Governor spreads it safely across the month',
     placeholder: '10',
     initialValue: '10',
     validate: v => {
       const n = parseFloat(v ?? '');
-      if (isNaN(n) || n <= 0) return 'Enter a positive number like 10 or 25';
+      if (isNaN(n) || n <= 0) return 'Enter a number, e.g. 10';
     },
   });
-  if (p.isCancel(budgetStr)) { p.cancel('Setup cancelled'); process.exit(0); }
+  if (p.isCancel(budgetStr)) { p.cancel('Cancelled'); process.exit(0); }
   const budgetUsd = parseFloat(budgetStr as string);
 
-  // ── Session definition ─────────────────────────────────────────────────────
-  const customSession = await p.confirm({
-    message: `Use default session size? (30k input + 8k output tokens — ~${estimatedSessions(budgetUsd)} sessions/month)`,
-    initialValue: true,
+  // ── Question 3: Chat UI ────────────────────────────────────────────────────
+  const hasDocker = dockerAvailable();
+  const wantChat = await p.confirm({
+    message: hasDocker
+      ? 'Install chat UI? (opens in your browser + works on phone)'
+      : 'Install chat UI? (requires Docker Desktop — not detected)',
+    initialValue: hasDocker,
   });
-  if (p.isCancel(customSession)) { p.cancel('Setup cancelled'); process.exit(0); }
-
-  let sessionInputTokens  = 30_000;
-  let sessionOutputTokens = 8_000;
-
-  if (!customSession) {
-    const inStr = await p.text({
-      message: 'Input tokens per session',
-      placeholder: '30000',
-      initialValue: '30000',
-    });
-    if (p.isCancel(inStr)) { p.cancel('Setup cancelled'); process.exit(0); }
-    const outStr = await p.text({
-      message: 'Output tokens per session',
-      placeholder: '8000',
-      initialValue: '8000',
-    });
-    if (p.isCancel(outStr)) { p.cancel('Setup cancelled'); process.exit(0); }
-    sessionInputTokens  = parseInt(inStr as string) || 30_000;
-    sessionOutputTokens = parseInt(outStr as string) || 8_000;
-  }
-
-  // ── Window size ────────────────────────────────────────────────────────────
-  const windowSize = await p.select({
-    message: 'Pacing window size',
-    options: [
-      { value: '5',  label: '5 hours  (recommended — 144 windows/month)' },
-      { value: '3',  label: '3 hours  (tighter pacing — 240 windows/month)' },
-      { value: '8',  label: '8 hours  (loose pacing — 90 windows/month)' },
-      { value: '12', label: '12 hours (very loose — 60 windows/month)' },
-    ],
-  });
-  if (p.isCancel(windowSize)) { p.cancel('Setup cancelled'); process.exit(0); }
-
-  // ── LibreChat ──────────────────────────────────────────────────────────────
-  await p.confirm({
-    message: 'Install LibreChat for chat UI? (requires Docker — can skip for now)',
-    initialValue: false,
-  });
-  // TODO: Phase 2 — add LibreChat Docker compose setup here
+  if (p.isCancel(wantChat)) { p.cancel('Cancelled'); process.exit(0); }
 
   // ── Save config ────────────────────────────────────────────────────────────
-  const spinner = p.spinner();
-  spinner.start('Saving configuration');
-
   const localApiKey  = `sk-ag-${nanoid(32)}`;
   const installEpoch = Date.now();
 
-  getDb(); // ensure DB + schema exist
+  const saveSpinner = p.spinner();
+  saveSpinner.start('Saving configuration');
+  getDb();
   setConfig('deepseek_api_key',            apiKey as string);
   setConfig('monthly_budget_microdollars', budgetUsd * 1_000_000);
-  setConfig('window_size_hours',           windowSize as string);
+  setConfig('window_size_hours',           '5');
   setConfig('default_model',              'deepseek-chat');
-  setConfig('session_input_tokens',        sessionInputTokens);
-  setConfig('session_output_tokens',       sessionOutputTokens);
+  setConfig('session_input_tokens',        30_000);
+  setConfig('session_output_tokens',       8_000);
   setConfig('local_api_key',              localApiKey);
   setConfig('install_epoch',              installEpoch);
+  saveSpinner.stop('Configuration saved');
 
-  spinner.stop('Configuration saved');
+  // ── Install chat UI ────────────────────────────────────────────────────────
+  let chatInstalled = false;
+  if (wantChat) {
+    if (!hasDocker) {
+      console.log(chalk.yellow('\n  Docker not found. Install Docker Desktop and re-run setup.\n'));
+    } else {
+      chatInstalled = await installChat(localApiKey);
+    }
+  }
 
-  // ── Print connection info ──────────────────────────────────────────────────
+  // ── Start runtime ──────────────────────────────────────────────────────────
+  const startSpinner = p.spinner();
+  startSpinner.start('Starting AI Governor runtime');
+  await Promise.all([startProxyServer(), startDashboardServer()]);
+  startSpinner.stop('Runtime started');
+
+  // ── Open browser ───────────────────────────────────────────────────────────
   const localIp = getLocalIp();
+  const dashUrl  = `http://localhost:${DASHBOARD_PORT}`;
+  const chatUrl  = `http://localhost:${CHAT_PORT}`;
 
-  p.note(
-    [
-      chalk.bold('AI Proxy (OpenAI-compatible)'),
-      `  Base URL : ${chalk.cyan(`http://localhost:${PROXY_PORT}/v1`)}`,
-      `  API Key  : ${chalk.cyan(localApiKey)}`,
-      `  Model    : ${chalk.cyan('deepseek-chat')}`,
-      '',
-      chalk.bold('Dashboard'),
-      `  Laptop   : ${chalk.cyan(`http://localhost:${DASHBOARD_PORT}`)}`,
-      `  Phone    : ${chalk.cyan(`http://${localIp}:${DASHBOARD_PORT}`)}`,
-    ].join('\n'),
-    'Connection details',
-  );
+  openBrowser(chatInstalled ? chatUrl : dashUrl);
 
-  p.note(
-    [
-      chalk.bold('Cline / Cursor'),
-      '  Provider : OpenAI Compatible',
-      `  Base URL : http://localhost:${PROXY_PORT}/v1`,
-      `  API Key  : ${localApiKey}`,
-      `  Model    : deepseek-chat`,
-      '',
-      chalk.bold('Aider'),
-      `  export OPENAI_API_BASE=http://localhost:${PROXY_PORT}/v1`,
-      `  export OPENAI_API_KEY=${localApiKey}`,
-      '  aider --model openai/deepseek-chat',
-    ].join('\n'),
-    'Client setup',
-  );
+  // ── Summary ────────────────────────────────────────────────────────────────
+  console.log('');
+  console.log(chalk.green('  ✓ AI Governor is running\n'));
+  console.log(`  Budget : ${chalk.bold(`$${budgetUsd.toFixed(2)}/month`)}`);
+  if (chatInstalled) {
+    console.log(`  Chat   : ${chalk.cyan(chatUrl)}  ← opening now`);
+  }
+  console.log(`  Monitor: ${chalk.cyan(dashUrl)}`);
+  console.log('');
+  console.log(chalk.bold('  For Cline / Cursor / Aider:'));
+  console.log(`  Base URL : ${chalk.cyan(`http://localhost:${PROXY_PORT}/v1`)}`);
+  console.log(`  API Key  : ${chalk.cyan(localApiKey)}`);
+  console.log(`  Model    : ${chalk.cyan('deepseek-chat')}`);
 
-  p.outro(`${chalk.green('✓')} Setup complete! Start the runtime with: ${chalk.bold('npm run dev')}`);
-}
+  // ── QR code for phone ──────────────────────────────────────────────────────
+  const phoneUrl = chatInstalled
+    ? `http://${localIp}:${CHAT_PORT}`
+    : `http://${localIp}:${DASHBOARD_PORT}`;
+  await showQR(phoneUrl);
 
-function estimatedSessions(budgetUsd: number): number {
-  // 30k input cache-miss + 8k output at DeepSeek V3 pricing
-  const perSession = (30_000 * 0.27 / 1_000_000) + (8_000 * 1.10 / 1_000_000);
-  return Math.floor(budgetUsd / perSession);
+  console.log(chalk.dim('  AI Governor is running. Press Ctrl+C to stop.\n'));
 }
 
 run().catch(err => {
-  console.error(chalk.red('Setup failed:'), err.message);
+  console.error(chalk.red('\nSetup failed:'), err.message);
   process.exit(1);
 });
