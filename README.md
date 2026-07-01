@@ -2,7 +2,7 @@
 
 **Local DeepSeek proxy that paces your spending to a monthly budget.**
 
-Load credits once on [platform.deepseek.com](https://platform.deepseek.com). Whalecap spreads them safely across the month — no surprise bills, no hard cutoffs at the wrong moment. Works with opencode, Cline, Cursor, Aider, and any OpenAI-compatible tool.
+Load credits once on [platform.deepseek.com](https://platform.deepseek.com). Whalecap spreads them safely across the month — no surprise bills. Works with opencode, Cline, Cursor, Aider, and any OpenAI-compatible tool.
 
 ---
 
