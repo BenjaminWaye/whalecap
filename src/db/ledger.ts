@@ -5,7 +5,7 @@ import fs from 'fs';
 import { CREATE_SCHEMA } from './schema';
 import type { Config, WindowRow, RequestRow, Device } from '../types';
 
-const DB_DIR  = path.join(os.homedir(), '.ai-governor');
+const DB_DIR  = path.join(os.homedir(), '.whalecap');
 const DB_PATH = path.join(DB_DIR, 'ledger.db');
 
 let _db: Database.Database | null = null;
@@ -89,6 +89,12 @@ export function setWindowRolloverAfter(windowId: number, rolloverAfter: number):
     .run(rolloverAfter, windowId);
 }
 
+export function updateWindowAllocation(windowId: number, allocation: number): void {
+  getDb()
+    .prepare('UPDATE windows SET allocation_microdollars = ? WHERE id = ?')
+    .run(allocation, windowId);
+}
+
 export function getRecentWindows(limit = 10): WindowRow[] {
   return getDb()
     .prepare('SELECT * FROM windows ORDER BY window_index DESC LIMIT ?')
@@ -124,6 +130,17 @@ export function getTotalSpent(): number {
   const r = getDb()
     .prepare('SELECT COALESCE(SUM(actual_cost), 0) as total FROM requests')
     .get() as { total: number };
+  return r.total;
+}
+
+export function getWeeklyUsed(weekStart: number, weekEnd: number): number {
+  const r = getDb()
+    .prepare(`
+      SELECT COALESCE(SUM(actual_cost), 0) as total
+      FROM requests
+      WHERE timestamp >= ? AND timestamp < ?
+    `)
+    .get(weekStart, weekEnd) as { total: number };
   return r.total;
 }
 

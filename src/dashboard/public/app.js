@@ -21,17 +21,26 @@ function fmtUsd(micro) {
   return '$' + (micro / 1_000_000).toFixed(2);
 }
 
-function fmtMs(ms) {
-  const s = Math.ceil(ms / 1000);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
+function fmtCost(micro) {
+  const usd = micro / 1_000_000;
+  if (usd >= 0.01) return '$' + usd.toFixed(2);
+  if (usd >= 0.001) return '$' + usd.toFixed(4);
+  return '$' + usd.toFixed(5);
+}
+
+function fmtClock(ts) {
+  const d = new Date(ts);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const today    = new Date().toDateString();
+  const tomorrow = new Date(Date.now() + 86_400_000).toDateString();
+  if (d.toDateString() === today)    return `today at ${time}`;
+  if (d.toDateString() === tomorrow) return `tomorrow at ${time}`;
+  return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) + ` at ${time}`;
 }
 
 function timeAgo(ts) {
   const d = Date.now() - ts;
-  if (d < 60_000)  return 'just now';
+  if (d < 60_000)   return 'just now';
   if (d < 3600_000) return `${Math.floor(d / 60_000)}m ago`;
   return `${Math.floor(d / 3600_000)}h ago`;
 }
@@ -47,6 +56,59 @@ async function loadStatus() {
   }
 }
 
+function renderWindowCard(win, idPrefix, resetLabel) {
+  if (!win) return;
+
+  const idx = win.window_index ?? win.week_index;
+  document.getElementById(idPrefix + 'Tag').textContent =
+    idx !== undefined && idx !== null
+      ? (idPrefix === 'window' ? `Window #${idx + 1}` : `Week #${idx + 1}`)
+      : (idPrefix === 'window' ? 'Window #—' : 'Week #—');
+
+  const badge = document.getElementById(idPrefix + 'Badge');
+  badge.textContent = { healthy: 'Healthy', low: 'Low', exhausted: 'Exhausted' }[win.status] ?? win.status;
+  badge.className = `status-badge ${win.status}`;
+
+  const total = (win.allocation ?? win.budget ?? 0) + (win.rollover ?? 0);
+  const avail = win.available ?? 0;
+  const pct   = total > 0 ? Math.round(Math.max(0, avail) / total * 100) : 0;
+
+  const pctEl = document.getElementById(idPrefix + 'PctNumber');
+  pctEl.textContent = pct;
+  pctEl.className   = 'pct-number' +
+    (win.status === 'low' ? ' warn' : win.status === 'exhausted' ? ' error' : '');
+
+  const fill = document.getElementById(idPrefix + 'Progress');
+  fill.style.width = pct + '%';
+  fill.className   = 'progress-fill' +
+    (win.status === 'low' ? ' warn' : win.status === 'exhausted' ? ' error' : '');
+
+  const refillAt  = win.next_refill_at ?? win.resets_at;
+  const clockStr  = fmtClock(refillAt);
+  const clockCap  = clockStr.charAt(0).toUpperCase() + clockStr.slice(1);
+
+  const refillRowId  = idPrefix === 'window' ? 'refillRow'     : 'weekRefillRow';
+  const refillTimeId = idPrefix === 'window' ? 'refillTime'    : 'weekResetTime';
+  const boxId        = idPrefix === 'window' ? 'refillBox'     : 'weekRefillBox';
+  const boxTimeId    = idPrefix === 'window' ? 'refillBoxTime' : 'weekRefillBoxTime';
+
+  document.getElementById(refillTimeId).textContent = clockStr;
+  document.getElementById(boxTimeId).textContent    = clockCap;
+
+  const box     = document.getElementById(boxId);
+  const rowEl   = document.getElementById(refillRowId);
+  const rowText = idPrefix === 'window' ? 'Refills' : 'Resets';
+
+  if (win.status === 'exhausted') {
+    box.classList.add('show');
+    rowEl.style.display = 'none';
+  } else {
+    box.classList.remove('show');
+    rowEl.style.display = '';
+    rowEl.innerHTML = `${rowText} <strong>${clockStr}</strong>`;
+  }
+}
+
 function renderStatus(data) {
   const dot = document.getElementById('statusDot');
 
@@ -57,40 +119,24 @@ function renderStatus(data) {
     return;
   }
 
-  const { balance, window: win, session_definition: sd } = data;
+  const { balance, week, window: win } = data;
 
-  // Balance card
+  // ── Balance card ──────────────────────────────────────────────────────────
   document.getElementById('balanceAmount').textContent = balance.remaining_usd;
   document.getElementById('balanceSub').textContent =
     `${fmtUsd(balance.total_spent)} spent of ${fmtUsd(balance.total_budget)} budget`;
+  document.getElementById('balanceSessions').textContent =
+    `~${balance.estimated_sessions} sessions left`;
 
-  // Sessions card
-  document.getElementById('sessionsNum').textContent = balance.estimated_sessions;
-  document.getElementById('sessionsSub').textContent =
-    `Based on ${(sd.input_tokens / 1000).toFixed(0)}k input + ${(sd.output_tokens / 1000).toFixed(0)}k output tokens`;
+  // ── Window + Weekly cards ─────────────────────────────────────────────────
+  renderWindowCard(win,  'window', 'Refills');
+  renderWindowCard(week, 'week',   'Resets');
 
-  // Window card
-  if (win) {
-    const badge = document.getElementById('windowBadge');
-    badge.textContent = win.status === 'healthy' ? 'Safe' : win.status === 'low' ? 'Low' : 'Exhausted';
-    badge.className = `status-badge ${win.status}`;
-
-    document.getElementById('windowAvail').textContent = win.available_usd;
-    document.getElementById('windowRollover').textContent = win.rollover_usd;
-    document.getElementById('windowUsed').textContent = win.used_usd;
-    document.getElementById('refillLabel').textContent = `Next refill: ${win.next_refill_label}`;
-
-    const pct = Math.max(0, Math.min(100,
-      (win.available / (win.allocation + win.rollover || 1)) * 100
-    ));
-    const fill = document.getElementById('windowProgress');
-    fill.style.width = pct + '%';
-    fill.className = 'progress-fill' +
-      (win.status === 'low' ? ' warn' : win.status === 'exhausted' ? ' error' : '');
-
-    dot.className = 'dot' +
-      (win.status === 'low' ? ' warn' : win.status === 'exhausted' ? ' error' : '');
-  }
+  // Header dot — red if either tier exhausted, yellow if either low
+  const worstStatus = [win?.status, week?.status].includes('exhausted') ? 'exhausted'
+    : [win?.status, week?.status].includes('low') ? 'low' : 'healthy';
+  dot.className = 'dot' +
+    (worstStatus === 'low' ? ' warn' : worstStatus === 'exhausted' ? ' error' : '');
 }
 
 // ── Activity ─────────────────────────────────────────────────────────────────
@@ -111,15 +157,24 @@ function renderRequests(requests) {
     list.innerHTML = '<div class="empty-state">No requests yet</div>';
     return;
   }
-  list.innerHTML = requests.map(r => `
+  // Requests arrive newest-first; accumulate oldest-first then reverse back
+  const reversed = [...requests].reverse();
+  let running = 0;
+  const withAccum = reversed.map(r => { running += r.actual_cost; return { ...r, accum: running }; });
+  const ordered = withAccum.reverse();
+
+  list.innerHTML = ordered.map(r => `
     <div class="req-item">
       <div class="req-item-left">
-        <div class="req-item-model">${r.model}</div>
+        <div class="req-item-model">${r.model} <span style="font-size:10px;font-weight:600;padding:1px 5px;border-radius:4px;background:${r.model.includes('flash') ? '#1a2e1a' : '#1a1a2e'};color:${r.model.includes('flash') ? '#4ade80' : '#818cf8'}">${r.model.includes('flash') ? 'flash' : 'pro'}</span></div>
         <div class="req-item-tokens">${r.input_tokens.toLocaleString()} in · ${r.output_tokens.toLocaleString()} out · ${timeAgo(r.timestamp)}</div>
         ${r.compression_applied ? '<div class="req-item-cap">⚡ compressed</div>' : ''}
         ${r.catastrophic_cap_triggered ? '<div class="req-item-cap">⚠ cap triggered</div>' : ''}
       </div>
-      <div class="req-item-cost">${fmtUsd(r.actual_cost)}</div>
+      <div style="text-align:right">
+        <div class="req-item-cost">${fmtCost(r.actual_cost)}</div>
+        <div style="font-size:10px;color:var(--muted);margin-top:1px">Σ ${fmtCost(r.accum)}</div>
+      </div>
     </div>
   `).join('');
 }
@@ -130,10 +185,8 @@ async function loadConnect() {
     const r = await fetch('/api/connect');
     const data = await r.json();
     document.getElementById('connectProxy').textContent = data.proxy_local;
-    document.getElementById('connectWifi').textContent = data.dashboard_wifi;
+    document.getElementById('connectWifi').textContent  = data.dashboard_wifi;
   } catch {}
-
-  // API key: not exposed via API for security; show placeholder
   document.getElementById('connectApiKey').textContent = '(see terminal output after setup)';
 }
 

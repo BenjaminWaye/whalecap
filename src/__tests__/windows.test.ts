@@ -94,10 +94,10 @@ test('windowBoundaries: windows are contiguous', () => {
 
 // ── perWindowAllocation ───────────────────────────────────────────────────────
 
-test('perWindowAllocation: $10 over 144 windows ≈ $0.0694', () => {
+test('perWindowAllocation: $10 weekly budget exhausted in 3 days ≈ $0.1736', () => {
   const alloc = perWindowAllocation(BASE_CONFIG);
-  // 10,000,000 / (30*24/5) = 10,000,000 / 144 ≈ 69,444
-  assert.ok(Math.abs(alloc - 69_444) < 1, `expected ~69444, got ${alloc}`);
+  // weeklyBudget($10) / (3*24/5 windows) = 2,500,000 / 14.4 ≈ 173,611
+  assert.ok(Math.abs(alloc - 173_611) < 1, `expected ~173611, got ${alloc}`);
 });
 
 test('perWindowAllocation: scales with budget', () => {

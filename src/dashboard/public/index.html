@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="theme-color" content="#0f1117">
-  <title>AI Governor</title>
+  <title>Whalecap</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -41,7 +41,7 @@
     }
     header h1 { font-size: 18px; font-weight: 600; letter-spacing: -0.3px; }
     header .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
-    header .dot.warn { background: var(--yellow); }
+    header .dot.warn  { background: var(--yellow); }
     header .dot.error { background: var(--red); }
 
     .page { padding: 0 var(--gap) 100px; display: flex; flex-direction: column; gap: var(--gap); }
@@ -59,71 +59,121 @@
       letter-spacing: 0.8px;
       text-transform: uppercase;
       color: var(--muted);
-      margin-bottom: 8px;
-    }
-
-    .balance-amount {
-      font-size: 42px;
-      font-weight: 700;
-      letter-spacing: -1px;
-      line-height: 1;
-      margin-bottom: 4px;
-    }
-    .balance-sub { font-size: 13px; color: var(--muted); }
-
-    .sessions-num {
-      font-size: 32px;
-      font-weight: 700;
-      letter-spacing: -0.5px;
-    }
-    .sessions-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-
-    .window-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
       margin-bottom: 14px;
     }
-    .window-stat-label { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
-    .window-stat-value { font-size: 18px; font-weight: 600; }
 
-    .progress-bar {
-      height: 6px;
-      background: var(--border);
-      border-radius: 3px;
-      overflow: hidden;
-      margin-top: 14px;
+    /* ── Window card ─────────────────────────────── */
+    .window-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
     }
-    .progress-fill {
-      height: 100%;
-      background: var(--green);
-      border-radius: 3px;
-      transition: width 0.4s ease;
+    .window-tag {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: var(--muted);
+      font-family: monospace;
     }
-    .progress-fill.warn  { background: var(--yellow); }
-    .progress-fill.error { background: var(--red); }
-
-    .refill-label { font-size: 12px; color: var(--muted); margin-top: 8px; text-align: right; }
-
     .status-badge {
-      display: inline-block;
       font-size: 11px;
       font-weight: 600;
       padding: 3px 10px;
       border-radius: 20px;
-      margin-bottom: 14px;
     }
-    .status-badge.healthy { background: #14532d; color: var(--green); }
-    .status-badge.low     { background: #451a03; color: var(--yellow); }
+    .status-badge.healthy   { background: #14532d; color: var(--green); }
+    .status-badge.low       { background: #451a03; color: var(--yellow); }
     .status-badge.exhausted { background: #450a0a; color: var(--red); }
 
+    .pct-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .pct-number {
+      font-size: 52px;
+      font-weight: 800;
+      letter-spacing: -2px;
+      line-height: 1;
+    }
+    .pct-number.warn  { color: var(--yellow); }
+    .pct-number.error { color: var(--red); }
+    .pct-label {
+      font-size: 14px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    .progress-track {
+      height: 18px;
+      background: var(--border);
+      border-radius: 9px;
+      overflow: hidden;
+      margin: 14px 0 16px;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--green);
+      border-radius: 9px;
+      transition: width 0.5s ease;
+    }
+    .progress-fill.warn  { background: var(--yellow); }
+    .progress-fill.error { background: var(--red); }
+
+    .refill-row {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .refill-row strong { color: var(--text); }
+
+    .refill-box {
+      display: none;
+      margin-top: 14px;
+      padding: 14px 16px;
+      background: #2d0d0d;
+      border: 1px solid #5a1a1a;
+      border-radius: 10px;
+    }
+    .refill-box.show { display: block; }
+    .refill-box-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      color: var(--red);
+      margin-bottom: 4px;
+    }
+    .refill-box-time {
+      font-size: 22px;
+      font-weight: 700;
+      color: #fca5a5;
+      letter-spacing: -0.5px;
+    }
+
+    /* ── Balance card ────────────────────────────── */
+    .balance-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 4px;
+    }
+    .balance-amount {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+    }
+    .balance-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    /* ── Activity ────────────────────────────────── */
     .section-title {
       font-size: 13px;
       font-weight: 600;
       color: var(--muted);
       margin-bottom: 10px;
     }
-
     .req-list { display: flex; flex-direction: column; gap: 8px; }
     .req-item {
       display: flex;
@@ -139,72 +189,45 @@
     .req-item-tokens { color: var(--muted); font-size: 11px; }
     .req-item-cost { font-weight: 600; color: var(--blue); font-size: 13px; }
     .req-item-cap { color: var(--red); font-size: 10px; margin-top: 2px; }
-
     .empty-state { color: var(--muted); font-size: 13px; text-align: center; padding: 20px 0; }
 
+    /* ── Connect ─────────────────────────────────── */
     .btn {
-      display: block;
-      width: 100%;
-      padding: 14px;
-      border: none;
-      border-radius: var(--radius);
-      font-size: 15px;
-      font-weight: 600;
-      cursor: pointer;
-      text-align: center;
+      display: block; width: 100%; padding: 14px;
+      border: none; border-radius: var(--radius);
+      font-size: 15px; font-weight: 600; cursor: pointer; text-align: center;
     }
     .btn-primary { background: var(--blue); color: #fff; }
-    .btn-ghost   { background: var(--border); color: var(--text); }
-
     .connect-block {
-      background: var(--bg);
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-top: 12px;
-      font-size: 12px;
+      background: var(--bg); border-radius: 8px;
+      padding: 12px 14px; margin-top: 12px; font-size: 12px;
     }
     .connect-block .label { color: var(--muted); margin-bottom: 2px; }
     .connect-block .value { font-family: monospace; font-size: 13px; word-break: break-all; }
     .connect-block + .connect-block { margin-top: 8px; }
-
     .qr-wrap { text-align: center; padding: 16px 0 8px; }
     .qr-wrap img { border-radius: 8px; }
 
+    /* ── Toast ───────────────────────────────────── */
     #toast {
-      position: fixed;
-      bottom: 24px;
-      left: 50%;
-      transform: translateX(-50%);
-      background: var(--surface);
-      border: 1px solid var(--border);
-      color: var(--text);
-      font-size: 13px;
-      padding: 10px 20px;
-      border-radius: 20px;
-      opacity: 0;
-      transition: opacity 0.2s;
-      pointer-events: none;
-      white-space: nowrap;
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+      background: var(--surface); border: 1px solid var(--border); color: var(--text);
+      font-size: 13px; padding: 10px 20px; border-radius: 20px;
+      opacity: 0; transition: opacity 0.2s; pointer-events: none; white-space: nowrap;
     }
     #toast.show { opacity: 1; }
 
+    /* ── Tab bar ─────────────────────────────────── */
     .tab-bar {
-      position: fixed;
-      bottom: 0; left: 0; right: 0;
-      display: flex;
-      background: var(--surface);
+      position: fixed; bottom: 0; left: 0; right: 0;
+      display: flex; background: var(--surface);
       border-top: 1px solid var(--border);
       padding-bottom: env(safe-area-inset-bottom);
     }
     .tab {
-      flex: 1;
-      padding: 10px 0 8px;
-      text-align: center;
-      font-size: 10px;
-      color: var(--muted);
-      cursor: pointer;
-      border: none;
-      background: none;
+      flex: 1; padding: 10px 0 8px; text-align: center;
+      font-size: 10px; color: var(--muted); cursor: pointer;
+      border: none; background: none;
     }
     .tab.active { color: var(--blue); }
     .tab-icon { font-size: 20px; display: block; margin-bottom: 2px; }
@@ -215,7 +238,7 @@
 </head>
 <body>
   <header>
-    <h1>AI Governor</h1>
+    <h1>Whalecap</h1>
     <div id="statusDot" class="dot"></div>
   </header>
 
@@ -224,43 +247,61 @@
     <!-- ── Overview ──────────────────────────────────────────────────── -->
     <div id="viewOverview" class="view active">
 
-      <div class="card">
-        <div class="card-label">DeepSeek Balance</div>
-        <div class="balance-amount" id="balanceAmount">—</div>
-        <div class="balance-sub" id="balanceSub">Loading…</div>
-      </div>
-
-      <div class="card">
-        <div class="card-label">Estimated Sessions Left</div>
-        <div class="sessions-num" id="sessionsNum">—</div>
-        <div class="sessions-sub" id="sessionsSub">Based on 30k input + 8k output tokens</div>
-      </div>
-
+      <!-- Window card: most important, shown first -->
       <div class="card">
         <div class="card-label">Current Window</div>
-        <span id="windowBadge" class="status-badge healthy">Safe</span>
-        <div class="window-grid">
-          <div>
-            <div class="window-stat-label">Available</div>
-            <div class="window-stat-value" id="windowAvail">—</div>
-          </div>
-          <div>
-            <div class="window-stat-label">Window size</div>
-            <div class="window-stat-value">5h</div>
-          </div>
-          <div>
-            <div class="window-stat-label">Rollover</div>
-            <div class="window-stat-value" id="windowRollover">—</div>
-          </div>
-          <div>
-            <div class="window-stat-label">Used</div>
-            <div class="window-stat-value" id="windowUsed">—</div>
-          </div>
+        <div class="window-header">
+          <span class="window-tag" id="windowTag">Window #—</span>
+          <span id="windowBadge" class="status-badge healthy">Safe</span>
         </div>
-        <div class="progress-bar">
+
+        <div class="pct-row">
+          <div class="pct-number" id="windowPctNumber">—</div>
+          <div class="pct-label">% remaining</div>
+        </div>
+
+        <div class="progress-track">
           <div class="progress-fill" id="windowProgress" style="width:0%"></div>
         </div>
-        <div class="refill-label" id="refillLabel">Next refill: —</div>
+
+        <div class="refill-row" id="refillRow">Refills at <strong id="refillTime">—</strong></div>
+
+        <!-- Shown only when exhausted -->
+        <div class="refill-box" id="refillBox">
+          <div class="refill-box-label">Window exhausted — next refill</div>
+          <div class="refill-box-time" id="refillBoxTime">—</div>
+        </div>
+      </div>
+
+      <!-- Weekly budget card -->
+      <div class="card">
+        <div class="card-label">This Week</div>
+        <div class="window-header">
+          <span class="window-tag" id="weekTag">Week #—</span>
+          <span id="weekBadge" class="status-badge healthy">Healthy</span>
+        </div>
+        <div class="pct-row">
+          <div class="pct-number" id="weekPctNumber">—</div>
+          <div class="pct-label">% remaining</div>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="weekProgress" style="width:0%"></div>
+        </div>
+        <div class="refill-row" id="weekRefillRow">Resets <strong id="weekResetTime">—</strong></div>
+        <div class="refill-box" id="weekRefillBox">
+          <div class="refill-box-label">Weekly budget exhausted — resets</div>
+          <div class="refill-box-time" id="weekRefillBoxTime">—</div>
+        </div>
+      </div>
+
+      <!-- Balance card: secondary -->
+      <div class="card">
+        <div class="card-label">DeepSeek Balance</div>
+        <div class="balance-row">
+          <div class="balance-amount" id="balanceAmount">—</div>
+          <div style="font-size:12px;color:var(--muted)" id="balanceSessions">— sessions left</div>
+        </div>
+        <div class="balance-sub" id="balanceSub">Loading…</div>
       </div>
 
     </div>
@@ -307,7 +348,7 @@
       </div>
     </div>
 
-  </div><!-- /page -->
+  </div>
 
   <nav class="tab-bar">
     <button class="tab active" onclick="switchTab('Overview')">
@@ -322,7 +363,6 @@
   </nav>
 
   <div id="toast"></div>
-
   <script src="app.js"></script>
 </body>
 </html>

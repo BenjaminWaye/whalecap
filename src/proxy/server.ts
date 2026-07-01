@@ -1,12 +1,13 @@
-import Fastify from 'fastify';
+import Fastify, { type FastifyReply } from 'fastify';
 import cors from '@fastify/cors';
 import https from 'https';
 import type { IncomingMessage } from 'http';
 import { getConfig } from '../db/ledger';
 import { saveRequest } from '../db/ledger';
-import { getCurrentWindow, deductUsage, catastrophicCap, formatDuration } from '../pacing/windows';
+import { getCurrentWindow, getCurrentWeek, deductUsage, catastrophicCap, formatDuration } from '../pacing/windows';
 import { compress, totalInputTokens } from './compression';
 import { costMicrodollars, estimateTokens, CHARS_PER_TOKEN } from '../pacing/pricing';
+import { routeModel } from './router';
 import type { ChatCompletionRequest, DeepSeekChunk, Message } from '../types';
 
 export const PROXY_PORT = 4000;
@@ -54,7 +55,7 @@ export async function startProxyServer(): Promise<void> {
     if (req.url === '/health') return;
     const config = getConfig();
     if (!config) {
-      return void reply.code(503).send({ error: { message: 'AI Governor not configured. Run setup first.', type: 'server_error' } });
+      return void reply.code(503).send({ error: { message: 'Whalecap not configured. Run setup first.', type: 'server_error' } });
     }
     const token = extractBearer(req.headers.authorization as string | undefined);
     if (token !== config.local_api_key) {
@@ -62,7 +63,7 @@ export async function startProxyServer(): Promise<void> {
     }
   });
 
-  app.get('/health', async () => ({ status: 'ok', service: 'ai-governor' }));
+  app.get('/health', async () => ({ status: 'ok', service: 'whalecap' }));
 
   app.get('/v1/models', async () => ({
     object: 'list',
@@ -74,6 +75,22 @@ export async function startProxyServer(): Promise<void> {
     }],
   }));
 
+  // Reply with a budget-limit message that looks like a normal assistant turn.
+  // Returning 429 causes some clients (e.g. opencode) to silently hang the turn in_progress.
+  function replyBudgetError(reply: FastifyReply, message: string, streaming: boolean): void {
+    const id = `chatcmpl-gov-${Date.now()}`;
+    if (streaming) {
+      reply.hijack();
+      const res = reply.raw;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' });
+      const delta = { id, object: 'chat.completion.chunk', model: 'deepseek-chat', choices: [{ index: 0, delta: { role: 'assistant', content: `⚠️ ${message}` }, finish_reason: 'stop' }] };
+      res.write(`data: ${JSON.stringify(delta)}\n\ndata: [DONE]\n\n`);
+      res.end();
+    } else {
+      reply.send({ id, object: 'chat.completion', model: 'deepseek-chat', choices: [{ index: 0, message: { role: 'assistant', content: `⚠️ ${message}` }, finish_reason: 'stop' }], usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } });
+    }
+  }
+
   app.post<{ Body: ChatCompletionRequest }>('/v1/chat/completions', async (req, reply) => {
     const config = getConfig()!; // auth hook ensures config exists
     const windowState = getCurrentWindow();
@@ -82,18 +99,17 @@ export async function startProxyServer(): Promise<void> {
     }
 
     const { window: win, available, nextRefillAt } = windowState;
+    const streaming = req.body.stream === true;
 
-    // Quota exhaustion check
+    // Weekly budget check
+    const weekState = getCurrentWeek(config);
+    if (weekState && weekState.available <= 0) {
+      return replyBudgetError(reply, `Weekly budget exhausted. Resets in ${formatDuration(weekState.weekEnd - Date.now())}.`, streaming);
+    }
+
+    // Per-window quota check
     if (available <= 0) {
-      const retryAfter = Math.ceil((nextRefillAt - Date.now()) / 1000);
-      reply.header('Retry-After', String(retryAfter));
-      return reply.code(429).send({
-        error: {
-          message: `AI Governor pacing limit reached. Next refill in ${formatDuration(nextRefillAt - Date.now())}.`,
-          type: 'rate_limit_exceeded',
-          code: 'ai_governor_window_exhausted',
-        },
-      });
+      return replyBudgetError(reply, `Window limit reached. Next refill in ${formatDuration(nextRefillAt - Date.now())}.`, streaming);
     }
 
     const messages: Message[] = req.body.messages ?? [];
@@ -102,41 +118,56 @@ export async function startProxyServer(): Promise<void> {
     const cr = compress(messages);
     const inputTokenEst = cr.finalTokens;
 
+    // Route to pro or flash based on conversation signals
+    const model = routeModel(cr.messages);
+
     // Cost reservation (conservative: no cache hit assumed, 2k output reserve)
     const OUTPUT_RESERVE = 2_000;
-    const estimatedCost = costMicrodollars(inputTokenEst, OUTPUT_RESERVE, 0, config.default_model);
+    const estimatedCost = costMicrodollars(inputTokenEst, OUTPUT_RESERVE, 0, model);
     const cap = catastrophicCap(win);
     const balanceBefore = available;
 
+    const requestedStream = req.body.stream === true;
+    console.log('[proxy] incoming', {
+      path: req.url,
+      model: req.body.model,
+      stream: req.body.stream,
+    });
+
     const upstreamBody = {
       ...req.body,
-      model: config.default_model,
+      model,
       messages: cr.messages,
-      stream: req.body.stream !== false,
-      stream_options: req.body.stream !== false ? { include_usage: true } : undefined,
+      stream: requestedStream,
+      stream_options: requestedStream ? { include_usage: true } : undefined,
     };
 
-    const isStreaming = upstreamBody.stream;
+    console.log('[proxy] upstream mode', {
+      upstreamModel: upstreamBody.model,
+      stream: upstreamBody.stream,
+    });
 
     // ── Non-streaming ──────────────────────────────────────────────────────
-    if (!isStreaming) {
+    if (!requestedStream) {
       const upstream = await deepseekPost('/chat/completions', upstreamBody, config.deepseek_api_key);
       const chunks: Buffer[] = [];
       for await (const chunk of upstream) chunks.push(chunk as Buffer);
       const data = JSON.parse(Buffer.concat(chunks).toString()) as {
+        model?: string;
         usage?: { prompt_tokens: number; completion_tokens: number; prompt_cache_hit_tokens?: number };
         [k: string]: unknown;
       };
+      if (data.model) data.model = model;
 
       const u = data.usage;
       const inTok  = u?.prompt_tokens ?? inputTokenEst;
       const outTok = u?.completion_tokens ?? OUTPUT_RESERVE;
       const hitTok = u?.prompt_cache_hit_tokens ?? 0;
-      const actual = costMicrodollars(inTok, outTok, hitTok, config.default_model);
+      const actual = costMicrodollars(inTok, outTok, hitTok, model);
 
       deductUsage(win.id, actual);
       saveRequest({
-        timestamp: Date.now(), model: config.default_model,
+        timestamp: Date.now(), model,
         estimated_cost: estimatedCost, actual_cost: actual,
         input_tokens: inTok, output_tokens: outTok,
         cache_hit_tokens: hitTok, cache_miss_tokens: Math.max(0, inTok - hitTok),
@@ -194,7 +225,7 @@ export async function startProxyServer(): Promise<void> {
             inputTokenEst,
             Math.ceil(outputChars / CHARS_PER_TOKEN),
             0,
-            config.default_model,
+            model,
           );
           if (!capTriggered && runningCost > cap) {
             capTriggered = true;
@@ -202,7 +233,8 @@ export async function startProxyServer(): Promise<void> {
             break;
           }
 
-          res.write(`data: ${payload}\n\n`);
+          const outChunk = chunk.model ? { ...chunk, model } : chunk;
+          res.write(`data: ${JSON.stringify(outChunk)}\n\n`);
         }
 
         if (capTriggered) break;
@@ -216,11 +248,11 @@ export async function startProxyServer(): Promise<void> {
       const inTok  = finalUsage?.prompt_tokens              ?? inputTokenEst;
       const outTok = finalUsage?.completion_tokens          ?? Math.ceil(outputChars / CHARS_PER_TOKEN);
       const hitTok = finalUsage?.prompt_cache_hit_tokens    ?? 0;
-      const actual = costMicrodollars(inTok, outTok, hitTok, config.default_model);
+      const actual = costMicrodollars(inTok, outTok, hitTok, model);
 
       deductUsage(win.id, actual);
       saveRequest({
-        timestamp: Date.now(), model: config.default_model,
+        timestamp: Date.now(), model,
         estimated_cost: estimatedCost, actual_cost: actual,
         input_tokens: inTok, output_tokens: outTok,
         cache_hit_tokens: hitTok, cache_miss_tokens: Math.max(0, inTok - hitTok),
@@ -238,5 +270,5 @@ export async function startProxyServer(): Promise<void> {
   });
 
   await app.listen({ port: PROXY_PORT, host: '127.0.0.1' });
-  console.log(`\n  AI Governor proxy  →  http://localhost:${PROXY_PORT}/v1`);
+  console.log(`\n  Whalecap proxy  →  http://localhost:${PROXY_PORT}/v1`);
 }

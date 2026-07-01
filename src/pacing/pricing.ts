@@ -1,15 +1,24 @@
 // DeepSeek pricing in USD per token.
-// Version: 2025-06 — update this table when DeepSeek changes pricing.
+// Version: 2026-06 — update this table when DeepSeek changes pricing.
 // Source: api-docs.deepseek.com/quick_start/pricing
+// Note: deepseek-chat and deepseek-reasoner deprecated 2026-07-24 (map to v4-flash)
 export const MODELS: Record<string, { input_hit: number; input_miss: number; output: number }> = {
-  'deepseek-chat': {
-    input_hit:  0.07  / 1_000_000,   // $0.07 / 1M cache-hit input tokens
-    input_miss: 0.27  / 1_000_000,   // $0.27 / 1M cache-miss input tokens
-    output:     1.10  / 1_000_000,   // $1.10 / 1M output tokens
+  'deepseek-v4-pro': {
+    input_hit:  0.003625 / 1_000_000,  // $0.003625 / 1M cache-hit input tokens
+    input_miss: 0.435    / 1_000_000,  // $0.435    / 1M cache-miss input tokens
+    output:     0.87     / 1_000_000,  // $0.87     / 1M output tokens
   },
+  'deepseek-v4-flash': {
+    input_hit:  0.0028 / 1_000_000,   // $0.0028 / 1M cache-hit input tokens
+    input_miss: 0.14   / 1_000_000,   // $0.14   / 1M cache-miss input tokens
+    output:     0.28   / 1_000_000,   // $0.28   / 1M output tokens
+  },
+  // Legacy aliases — deprecated 2026-07-24, resolve to v4-flash
+  'deepseek-chat':     { input_hit: 0.0028 / 1_000_000, input_miss: 0.14 / 1_000_000, output: 0.28 / 1_000_000 },
+  'deepseek-reasoner': { input_hit: 0.0028 / 1_000_000, input_miss: 0.14 / 1_000_000, output: 0.28 / 1_000_000 },
 };
 
-export const DEFAULT_MODEL = 'deepseek-chat';
+export const DEFAULT_MODEL = 'deepseek-v4-pro';
 
 // Conservative estimate: 4 chars per token works well for mixed code/prose.
 export const CHARS_PER_TOKEN = 4;

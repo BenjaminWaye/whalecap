@@ -1,11 +1,27 @@
 {
-  "name": "ai-governor",
-  "version": "0.1.0",
-  "description": "Local DeepSeek runtime for predictable monthly coding usage",
+  "name": "whalecap",
+  "version": "1.0.0",
+  "description": "Local DeepSeek proxy that paces spending to your monthly budget — works with opencode, Cline, Cursor, and any OpenAI-compatible tool",
   "engines": { "node": ">=18" },
+  "preferGlobal": true,
+  "bin": {
+    "whalecap": "dist/cli.js"
+  },
+  "files": [
+    "dist/cli.js",
+    "dist/index.js",
+    "dist/types.js",
+    "dist/installer/",
+    "dist/proxy/",
+    "dist/pacing/",
+    "dist/db/",
+    "dist/dashboard/",
+    "README.md"
+  ],
   "scripts": {
     "dev": "tsx src/index.ts",
-    "build": "tsc && cp -r src/dashboard/public dist/dashboard/public",
+    "build": "tsc && rm -rf dist/dashboard/public && cp -r src/dashboard/public dist/dashboard/public && node -e \"const fs=require('fs'); const c=fs.readFileSync('dist/cli.js','utf8'); fs.writeFileSync('dist/cli.js','#!/usr/bin/env node\\n'+c); fs.chmodSync('dist/cli.js',0o755)\"",
+    "prepare": "npm run build",
     "start": "node dist/index.js",
     "setup": "tsx src/installer/index.ts",
     "test": "node -r tsx/cjs --test src/__tests__/*.test.ts"

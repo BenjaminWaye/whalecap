@@ -7,6 +7,18 @@ function msg(role: Message['role'], content: string): Message {
   return { role, content };
 }
 
+function assistantToolCall(id: string, content = ''): Message {
+  return {
+    role: 'assistant',
+    content,
+    tool_calls: [{ id, type: 'function', function: { name: 'view', arguments: '{}' } }],
+  };
+}
+
+function toolResult(id: string, content: string): Message {
+  return { role: 'tool', tool_call_id: id, content };
+}
+
 function repeat(m: Message, n: number): Message[] {
   return Array.from({ length: n }, () => ({ ...m }));
 }
@@ -101,6 +113,40 @@ test('compress: removes tool outputs before user messages', () => {
   // User messages should still be present (tool outputs removed first)
   const hasUser = result.messages.some(m => m.role === 'user' && m.content === 'help');
   assert.ok(hasUser, 'user message should survive when tool outputs are trimmed first');
+});
+
+test('compress: keeps assistant tool calls with their tool responses', () => {
+  const toolCall = assistantToolCall('call_1');
+  const tool = toolResult('call_1', 'important tool response');
+  const messages = [
+    msg('system', 'sys'),
+    ...repeat(msg('user', 'old ' + 'x'.repeat(8_000)), 6),
+    toolCall,
+    tool,
+    msg('user', 'continue'),
+  ];
+
+  const result = compress(messages);
+  const assistantIndex = result.messages.indexOf(toolCall);
+  assert.notEqual(assistantIndex, -1, 'assistant tool call must survive compression');
+  assert.equal(result.messages[assistantIndex + 1], tool, 'tool response must immediately follow assistant tool call');
+});
+
+test('compress: does not leave orphan tool messages when trimming assistant messages', () => {
+  const toolCall = assistantToolCall('call_2', 'x'.repeat(40_000));
+  const tool = toolResult('call_2', 'tool response');
+  const messages = [
+    msg('system', 'sys'),
+    toolCall,
+    tool,
+    ...repeat(msg('assistant', 'old assistant ' + 'x'.repeat(8_000)), 8),
+    msg('user', 'latest question'),
+  ];
+
+  const result = compress(messages);
+  const assistantIndex = result.messages.indexOf(toolCall);
+  assert.notEqual(assistantIndex, -1, 'assistant tool call must survive assistant trimming');
+  assert.equal(result.messages[assistantIndex + 1], tool, 'tool response must stay attached');
 });
 
 // ── Duplicate assistant content ───────────────────────────────────────────────

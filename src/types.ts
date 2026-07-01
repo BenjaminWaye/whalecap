@@ -67,6 +67,7 @@ export interface ChatCompletionRequest {
 
 export interface DeepSeekChunk {
   id?: string;
+  model?: string;
   choices?: Array<{
     delta?: { content?: string; role?: string };
     finish_reason?: string | null;

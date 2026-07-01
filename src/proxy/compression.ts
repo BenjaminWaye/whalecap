@@ -19,32 +19,59 @@ export function totalInputTokens(messages: Message[]): number {
   return messages.reduce((s, m) => s + messageTokens(m), 0);
 }
 
-// Build the set of indices that must never be trimmed.
-function protectedSet(messages: Message[]): Set<number> {
-  const s = new Set<number>();
-  let lastUser = -1, lastAssistant = -1, lastTool = -1;
+function toolCallIds(m: Message): Set<string> {
+  const ids = new Set<string>();
+  if (!Array.isArray(m.tool_calls)) return ids;
+  for (const call of m.tool_calls) {
+    if (call && typeof call === 'object' && 'id' in call) {
+      const id = (call as { id?: unknown }).id;
+      if (typeof id === 'string') ids.add(id);
+    }
+  }
+  return ids;
+}
+
+// Build the set of message objects that must never be trimmed.
+function protectedSet(messages: Message[]): Set<Message> {
+  const s = new Set<Message>();
+  let lastUser: Message | null = null;
+  let lastAssistant: Message | null = null;
+  let lastTool: Message | null = null;
   messages.forEach((m, i) => {
-    if (m.role === 'system')    s.add(i);
-    if (m.role === 'user')      lastUser      = i;
-    if (m.role === 'assistant') lastAssistant = i;
-    if (m.role === 'tool')      lastTool      = i;
+    if (m.role === 'system') s.add(m);
+    if (m.role === 'user') lastUser = m;
+    if (m.role === 'assistant') lastAssistant = m;
+    if (m.role === 'tool') lastTool = m;
+
+    const pendingToolCalls = toolCallIds(m);
+    if (m.role !== 'assistant' || pendingToolCalls.size === 0) return;
+
+    s.add(m);
+    for (let j = i + 1; j < messages.length && pendingToolCalls.size > 0; j++) {
+      const candidate = messages[j]!;
+      if (candidate.role !== 'tool') break;
+      if (candidate.tool_call_id && pendingToolCalls.has(candidate.tool_call_id)) {
+        s.add(candidate);
+        pendingToolCalls.delete(candidate.tool_call_id);
+      }
+    }
   });
-  if (lastUser >= 0)      s.add(lastUser);
-  if (lastAssistant >= 0) s.add(lastAssistant);
-  if (lastTool >= 0)      s.add(lastTool);
+  if (lastUser) s.add(lastUser);
+  if (lastAssistant) s.add(lastAssistant);
+  if (lastTool) s.add(lastTool);
   return s;
 }
 
 // Remove oldest matching messages (front-to-back) until target is reached.
 function trimOldest(
   messages: Message[],
-  protect: Set<number>,
+  protect: Set<Message>,
   target: number,
   match: (m: Message) => boolean,
 ): Message[] {
   const out = [...messages];
   for (let i = 0; i < out.length && totalInputTokens(out) > target; i++) {
-    if (!protect.has(i) && match(out[i]!)) {
+    if (!protect.has(out[i]!) && match(out[i]!)) {
       out.splice(i, 1);
       i--;
     }
@@ -53,10 +80,10 @@ function trimOldest(
 }
 
 // Collapse consecutive identical assistant-content prefixes (repeated file reads).
-function deduplicateAssistant(messages: Message[], protect: Set<number>): Message[] {
+function deduplicateAssistant(messages: Message[], protect: Set<Message>): Message[] {
   const seen = new Set<string>();
   return messages.filter((m, i) => {
-    if (protect.has(i) || m.role !== 'assistant' || !m.content) return true;
+    if (protect.has(m) || m.role !== 'assistant' || !m.content) return true;
     const key = m.content.slice(0, 150);
     if (seen.has(key)) return false;
     seen.add(key);
@@ -65,10 +92,12 @@ function deduplicateAssistant(messages: Message[], protect: Set<number>): Messag
 }
 
 // Hard-cap individual messages that are huge (terminal logs, etc.)
-function capLargeMessages(messages: Message[], protect: Set<number>, maxTokens: number): Message[] {
+// Tool messages are excluded: truncating file-read results causes agents to re-read
+// the same file in a loop, since they never get the section they actually need.
+function capLargeMessages(messages: Message[], protect: Set<Message>, maxTokens: number): Message[] {
   const maxChars = maxTokens * CHARS_PER_TOKEN;
-  return messages.map((m, i) => {
-    if (protect.has(i) || !m.content || m.content.length <= maxChars) return m;
+  return messages.map((m) => {
+    if (protect.has(m) || m.role === 'tool' || !m.content || m.content.length <= maxChars) return m;
     return { ...m, content: m.content.slice(0, maxChars) + '\n[…truncated for context efficiency]' };
   });
 }

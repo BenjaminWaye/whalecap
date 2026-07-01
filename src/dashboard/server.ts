@@ -6,7 +6,7 @@ import crypto from 'crypto';
 import QRCode from 'qrcode';
 import { nanoid } from 'nanoid';
 import { getConfig, getRecentRequests, getTotalSpent, getDevices, saveDevice, revokeDevice } from '../db/ledger';
-import { getCurrentWindow, formatDuration } from '../pacing/windows';
+import { getCurrentWindow, getCurrentWeek, formatDuration } from '../pacing/windows';
 import { estimatedSessions, formatUsd } from '../pacing/pricing';
 import os from 'os';
 import { networkInterfaces } from 'os';
@@ -36,7 +36,8 @@ export async function startDashboardServer(): Promise<void> {
     const config = getConfig();
     if (!config) return { configured: false };
 
-    const ws = getCurrentWindow();
+    const ws  = getCurrentWindow();
+    const wk  = getCurrentWeek(config);
     const totalSpent = getTotalSpent();
     const totalBudget = config.monthly_budget_microdollars;
     const remainingTotal = Math.max(0, totalBudget - totalSpent);
@@ -51,13 +52,25 @@ export async function startDashboardServer(): Promise<void> {
     return {
       configured: true,
       balance: {
-        total_budget:    totalBudget,
-        total_spent:     totalSpent,
-        remaining:       remainingTotal,
-        remaining_usd:   formatUsd(remainingTotal),
+        total_budget:       totalBudget,
+        total_spent:        totalSpent,
+        remaining:          remainingTotal,
+        remaining_usd:      formatUsd(remainingTotal),
         estimated_sessions: sessions,
       },
+      week: wk ? {
+        week_index:    wk.week_index,
+        budget:        wk.budget,
+        budget_usd:    formatUsd(wk.budget),
+        used:          wk.used,
+        used_usd:      formatUsd(wk.used),
+        available:     wk.available,
+        available_usd: formatUsd(wk.available),
+        resets_at:     wk.weekEnd,
+        status:        wk.available > wk.budget * 0.2 ? 'healthy' : wk.available > 0 ? 'low' : 'exhausted',
+      } : null,
       window: ws ? {
+        window_index:      ws.window.window_index,
         available:         ws.available,
         available_usd:     formatUsd(ws.available),
         allocation:        ws.window.allocation_microdollars,
@@ -68,7 +81,6 @@ export async function startDashboardServer(): Promise<void> {
         used_usd:          formatUsd(ws.window.used_microdollars),
         next_refill_at:    ws.nextRefillAt,
         next_refill_in_ms: Math.max(0, ws.nextRefillAt - Date.now()),
-        next_refill_label: formatDuration(Math.max(0, ws.nextRefillAt - Date.now())),
         status:            ws.available > ws.window.allocation_microdollars * 0.2 ? 'healthy' : ws.available > 0 ? 'low' : 'exhausted',
       } : null,
       session_definition: {

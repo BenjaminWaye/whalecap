@@ -5,6 +5,8 @@ import {
   insertWindow,
   addWindowUsage,
   setWindowRolloverAfter,
+  updateWindowAllocation,
+  getWeeklyUsed,
 } from '../db/ledger';
 import type { Config, WindowRow } from '../types';
 
@@ -12,6 +14,15 @@ export interface WindowState {
   window:       WindowRow;
   available:    number;   // microdollars spendable right now
   nextRefillAt: number;   // unix ms when current window ends / next opens
+}
+
+export interface WeeklyState {
+  budget:      number;   // microdollars allocated this week
+  used:        number;   // microdollars spent this week
+  available:   number;   // microdollars remaining this week
+  weekStart:   number;   // unix ms
+  weekEnd:     number;   // unix ms
+  week_index:  number;
 }
 
 // ── Pure helpers (no DB) ─────────────────────────────────────────────────────
@@ -32,9 +43,41 @@ export function windowBoundaries(config: Config, idx: number): [start: number, e
   ];
 }
 
+export const WEEK_MS = 7 * 24 * 3_600_000;
+
+export function weeklyBudget(config: Config): number {
+  return config.monthly_budget_microdollars / 4;
+}
+
 export function perWindowAllocation(config: Config): number {
-  const windowsPerMonth = (30 * 24) / config.window_size_hours;
-  return config.monthly_budget_microdollars / windowsPerMonth;
+  // Each window gets a share of the weekly budget sized so that 3 days of
+  // back-to-back windows exhausts the week, leaving a 4-day recovery buffer.
+  const windowsIn3Days = (3 * 24) / config.window_size_hours;
+  return weeklyBudget(config) / windowsIn3Days;
+}
+
+export function weekBoundaries(config: Config, weekIdx: number): [start: number, end: number] {
+  return [
+    config.install_epoch + weekIdx * WEEK_MS,
+    config.install_epoch + (weekIdx + 1) * WEEK_MS,
+  ];
+}
+
+export function currentWeekIndex(config: Config, now = Date.now()): number {
+  return Math.floor((now - config.install_epoch) / WEEK_MS);
+}
+
+export function getCurrentWeek(config?: Config | null): WeeklyState | null {
+  const cfg = config ?? getConfig();
+  if (!cfg?.deepseek_api_key) return null;
+
+  const now      = Date.now();
+  const weekIdx  = currentWeekIndex(cfg, now);
+  const [start, end] = weekBoundaries(cfg, weekIdx);
+  const budget   = weeklyBudget(cfg);
+  const used     = getWeeklyUsed(start, end);
+
+  return { budget, used, available: budget - used, weekStart: start, weekEnd: end, week_index: weekIdx };
 }
 
 export function availableMicrodollars(win: WindowRow): number {
@@ -56,17 +99,16 @@ export function getCurrentWindow(): WindowState | null {
   const [start, end] = windowBoundaries(config, idx);
   const allocation = perWindowAllocation(config);
 
-  // Inherit leftover balance from previous window.
-  // Compute directly from usage rather than relying on rollover_after being written,
-  // since windows aren't explicitly "closed" — they just expire.
-  const prev = getWindowByIndex(idx - 1);
-  const rollover = prev
-    ? Math.max(0, prev.allocation_microdollars + prev.rollover_before - prev.used_microdollars)
-    : 0;
+  // No rollover between windows — each window starts fresh.
+  // Carryover caused over-spending within the 7-day weekly budget window.
+  const rollover = 0;
 
   let win = getWindowByIndex(idx);
   if (!win) {
     win = insertWindow(idx, start, end, allocation, rollover);
+  } else if (win.allocation_microdollars !== allocation) {
+    updateWindowAllocation(win.id, allocation);
+    win = { ...win, allocation_microdollars: allocation };
   }
 
   return { window: win, available: availableMicrodollars(win), nextRefillAt: end };
