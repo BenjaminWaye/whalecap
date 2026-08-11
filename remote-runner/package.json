@@ -1,0 +1,33 @@
+{
+  "name": "remote-runner",
+  "version": "0.1.0",
+  "description": "Make any local service (a coding agent's web UI, a dashboard, anything) reachable from your phone over Tailscale — a small service registry plus the reachability wiring, independent of any particular tool",
+  "engines": { "node": ">=18" },
+  "preferGlobal": true,
+  "bin": {
+    "remote-runner": "dist/cli.js"
+  },
+  "files": [
+    "dist/cli.js",
+    "dist/index.js",
+    "dist/types.js",
+    "dist/registry.js",
+    "dist/network.js",
+    "dist/tailscale.js",
+    "dist/sdk.js",
+    "README.md"
+  ],
+  "scripts": {
+    "dev": "tsx src/cli.ts",
+    "build": "tsc && node -e \"const fs=require('fs'); const c=fs.readFileSync('dist/cli.js','utf8'); fs.writeFileSync('dist/cli.js','#!/usr/bin/env node\\n'+c); fs.chmodSync('dist/cli.js',0o755)\"",
+    "test": "node -r tsx/cjs --test src/__tests__/*.test.ts"
+  },
+  "dependencies": {
+    "chalk": "^5.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}
