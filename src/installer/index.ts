@@ -23,30 +23,11 @@ function getLocalIp(): string {
   return '127.0.0.1';
 }
 
-function getTailscaleIp(): string | null {
-  try {
-    const out = execSync('tailscale ip -4', { stdio: 'pipe' }).toString().trim();
-    const ip = out.split(/\s+/).find(v => /^\d+\.\d+\.\d+\.\d+$/.test(v));
-    return ip ?? null;
-  } catch { return null; }
-}
-
-function tailscaleAvailable(): boolean {
-  try { execSync('tailscale version', { stdio: 'pipe' }); return true; }
-  catch { return false; }
-}
-
 function openBrowser(url: string): void {
   const cmd = process.platform === 'darwin' ? 'open'
     : process.platform === 'win32' ? 'start ""'
     : 'xdg-open';
   exec(`${cmd} "${url}"`);
-}
-
-function openTailscale(): void {
-  if (process.platform === 'darwin') {
-    try { exec('open -a Tailscale'); } catch { /* optional */ }
-  }
 }
 
 function brewAvailable(): boolean {
@@ -216,66 +197,26 @@ function writeOpencodeConfig(localApiKey: string): void {
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
 }
 
-// ── Tailscale ────────────────────────────────────────────────────────────────
+// ── remote-runner (optional composition) ─────────────────────────────────────
+// Whalecap has zero hard dependency on remote-runner — it's a separate tool.
+// If its CLI happens to be installed, Whalecap registers opencode-web + the
+// dashboard with it so a phone can reach them over Tailscale; if it's not
+// installed, this is a silent no-op and the summary just points at it.
 
-async function installTailscaleViaBrew(): Promise<boolean> {
-  console.log('');
-  console.log('  ' + chalk.bold('Installing Tailscale via Homebrew'));
+function remoteRunnerAvailable(): boolean {
+  try { execSync('remote-runner', { stdio: 'pipe' }); return true; }
+  catch { return false; }
+}
+
+function registerWithRemoteRunner(): boolean {
+  if (!remoteRunnerAvailable()) return false;
   try {
-    execSync('brew install --cask tailscale', { stdio: 'inherit' });
-    openTailscale();
+    execSync(`remote-runner add whalecap-opencode --port ${OPENCODE_WEB_PORT} --description "opencode web (Whalecap)"`, { stdio: 'pipe' });
+    execSync(`remote-runner add whalecap-dashboard --port ${DASHBOARD_PORT} --description "Whalecap spend dashboard"`, { stdio: 'pipe' });
     return true;
   } catch {
-    console.log('\n' + chalk.yellow('  Tailscale install failed. Install it later from tailscale.com/download'));
-    return false;
+    return false; // best-effort — setup should never fail because of this
   }
-}
-
-async function waitForTailscaleIp(timeoutMs = 120_000): Promise<string | null> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const ip = getTailscaleIp();
-    if (ip) return ip;
-    await new Promise(r => setTimeout(r, 3_000));
-  }
-  return null;
-}
-
-async function setupRemotePhoneAccess(): Promise<string | null> {
-  const wantRemote = await p.confirm({
-    message: 'Enable private phone access away from home? (Tailscale)',
-    initialValue: true,
-  });
-  if (p.isCancel(wantRemote) || !wantRemote) return null;
-
-  let available = tailscaleAvailable();
-  const isMac = process.platform === 'darwin';
-  if (!available && isMac && brewAvailable()) {
-    available = await installTailscaleViaBrew();
-  }
-
-  if (!available) {
-    console.log('');
-    console.log(chalk.yellow('  Install Tailscale on this computer and your phone, then re-run setup for remote access:'));
-    console.log(chalk.cyan('  https://tailscale.com/download\n'));
-    return null;
-  }
-
-  let ip = getTailscaleIp();
-  if (ip) return ip;
-
-  openTailscale();
-  const spinner = p.spinner();
-  spinner.start('Waiting for Tailscale login');
-  ip = await waitForTailscaleIp();
-  if (ip) {
-    spinner.stop('Tailscale is connected');
-    return ip;
-  }
-
-  spinner.stop(chalk.yellow('Tailscale is not connected yet'));
-  console.log(chalk.dim('  Sign in to Tailscale on this computer and your phone, then re-run setup.\n'));
-  return null;
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────────
@@ -330,9 +271,6 @@ async function run(): Promise<void> {
   });
   if (p.isCancel(wantChat)) { p.cancel('Cancelled'); process.exit(0); }
 
-  // ── Question 4: Remote phone access ───────────────────────────────────────
-  const tailscaleIp = await setupRemotePhoneAccess();
-
   // ── Install opencode ──────────────────────────────────────────────────────
   let chatInstalled = false;
   if (wantChat) {
@@ -377,11 +315,13 @@ async function run(): Promise<void> {
     }
   }
 
+  // ── Optional: register with remote-runner, if installed ──────────────────
+  const remoteRegistered = registerWithRemoteRunner();
+
   const agentUp   = wantChat && chatInstalled;
   const localIp   = getLocalIp();
-  const opencodeLocalUrl    = `http://localhost:${OPENCODE_WEB_PORT}`;
-  const opencodeWifiUrl     = `http://${localIp}:${OPENCODE_WEB_PORT}`;
-  const opencodeTailscaleUrl = tailscaleIp ? `http://${tailscaleIp}:${OPENCODE_WEB_PORT}` : null;
+  const opencodeLocalUrl = `http://localhost:${OPENCODE_WEB_PORT}`;
+  const opencodeWifiUrl  = `http://${localIp}:${OPENCODE_WEB_PORT}`;
 
   // ── Start opencode web + open browser ─────────────────────────────────────
   if (agentUp) {
@@ -402,9 +342,6 @@ async function run(): Promise<void> {
   if (agentUp) {
     console.log(`  opencode  : ${chalk.cyan(opencodeLocalUrl)}  ← opening now`);
     console.log(`              ${chalk.cyan(opencodeWifiUrl)}  (same Wi-Fi)`);
-    if (opencodeTailscaleUrl) {
-      console.log(`              ${chalk.cyan(opencodeTailscaleUrl)}  (away from home, via Tailscale)`);
-    }
     console.log(chalk.dim(`              Config: ~/.config/opencode/opencode.json`));
   }
   console.log(`  Monitor   : ${chalk.cyan(`http://localhost:${DASHBOARD_PORT}`)}`);
@@ -414,8 +351,12 @@ async function run(): Promise<void> {
   console.log(`  API Key   : ${chalk.cyan(localApiKey)}`);
   console.log(`  Model     : ${chalk.cyan('deepseek-v4-pro')}`);
   console.log('');
-  if (!agentUp && tailscaleIp) {
-    console.log(chalk.dim('  Away from home: install Tailscale on this computer and phone, then re-run setup.'));
+  if (remoteRegistered) {
+    console.log(chalk.dim('  remote-runner detected — opencode + dashboard registered for phone access.'));
+    console.log(chalk.dim('  Run: remote-runner up\n'));
+  } else {
+    console.log(chalk.dim('  Away from home: install remote-runner (a separate tool) for phone access,'));
+    console.log(chalk.dim('  then re-run this setup: npm install -g remote-runner\n'));
   }
 
   console.log(chalk.dim('  Whalecap is running. Press Ctrl+C to stop.\n'));

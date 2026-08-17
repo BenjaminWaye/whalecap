@@ -15,14 +15,6 @@ function getLocalIp(): string {
   return '127.0.0.1';
 }
 
-function getTailscaleIp(): string | null {
-  try {
-    const out = execSync('tailscale ip -4', { stdio: 'pipe' }).toString().trim();
-    const ip = out.split(/\s+/).find(v => /^\d+\.\d+\.\d+\.\d+$/.test(v));
-    return ip ?? null;
-  } catch { return null; }
-}
-
 const OPENCODE_WEB_PORT = 7878;
 
 function opencodeAvailable(): boolean {
@@ -53,7 +45,6 @@ async function main(): Promise<void> {
 
   const agentInstalled = opencodeAvailable();
   const localIp        = getLocalIp();
-  const tailscaleIp    = getTailscaleIp();
 
   if (agentInstalled) startOpencodeWeb();
 
@@ -62,9 +53,6 @@ async function main(): Promise<void> {
   if (agentInstalled) {
     console.log(`  opencode : ${chalk.cyan(`http://localhost:${OPENCODE_WEB_PORT}`)}`);
     console.log(`             ${chalk.cyan(`http://${localIp}:${OPENCODE_WEB_PORT}`)}  (same Wi-Fi)`);
-    if (tailscaleIp) {
-      console.log(`             ${chalk.cyan(`http://${tailscaleIp}:${OPENCODE_WEB_PORT}`)}  (away from home, via Tailscale)`);
-    }
   } else {
     console.log(chalk.dim('  (opencode not installed — run: npm run setup)'));
   }
