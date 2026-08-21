@@ -1,9 +1,8 @@
-import { startProxyServer, PROXY_PORT } from './proxy/server';
-import { startDashboardServer, DASHBOARD_PORT } from './dashboard/server';
+import { startProxyServer, PROXY_PORT, startDashboardServer, DASHBOARD_PORT, getConfig } from 'cappy';
 import chalk from 'chalk';
-import { getConfig } from './db/ledger';
-import { networkInterfaces, homedir } from 'os';
+import { networkInterfaces } from 'os';
 import { execSync, spawn } from 'child_process';
+import { migrateToCappyIfNeeded } from './migrate';
 
 function getLocalIp(): string {
   const nets = networkInterfaces();
@@ -33,6 +32,8 @@ function startOpencodeWeb(): void {
 async function main(): Promise<void> {
   console.log(chalk.bold('\n  Whalecap'));
   console.log(chalk.dim('  DeepSeek pacing runtime\n'));
+
+  migrateToCappyIfNeeded();
 
   const config = getConfig();
   if (!config) {

@@ -5,9 +5,8 @@ import { networkInterfaces, homedir } from 'os';
 import { exec, execSync, spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { getDb, setConfig, getConfig } from '../db/ledger';
-import { startProxyServer, PROXY_PORT } from '../proxy/server';
-import { startDashboardServer, DASHBOARD_PORT } from '../dashboard/server';
+import { getDb, setConfig, getConfig, startProxyServer, PROXY_PORT, startDashboardServer, DASHBOARD_PORT } from 'cappy';
+import { migrateToCappyIfNeeded } from '../migrate';
 
 const OPENCODE_DIR = path.join(homedir(), '.config', 'opencode');
 
@@ -227,6 +226,7 @@ async function run(): Promise<void> {
   console.log(chalk.dim('  Buy DeepSeek credits once. Code safely all month.\n'));
 
   const workspaceDir = resolveWorkspaceDir();
+  migrateToCappyIfNeeded();
   const existing     = getConfig();
 
   if (existing) {
@@ -284,7 +284,8 @@ async function run(): Promise<void> {
   const saveSpinner = p.spinner();
   saveSpinner.start('Saving configuration');
   getDb();
-  setConfig('deepseek_api_key',            apiKey as string);
+  setConfig('provider',                    'deepseek');
+  setConfig('api_key',                     apiKey as string);
   setConfig('monthly_budget_microdollars', budgetUsd * 1_000_000);
   setConfig('window_size_hours',           '5');
   setConfig('default_model',              'deepseek-v4-pro');
